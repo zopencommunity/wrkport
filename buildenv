@@ -1,4 +1,4 @@
-# bump: wrk-version /WRK_VERSION="(.*)"/ https://github.com/wg/wrk|semver:*
+# bump: wrk-version /WRK_VERSION="(.*)"/ https://github.com/wg/wrk.git|semver:*
 WRK_VERSION="4.2.0"
 
 ###
