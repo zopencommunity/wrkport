@@ -1,0 +1,15 @@
+diff --git a/src/wrk.c b/src/wrk.c
+index 51f46f7..c093245 100644
+--- a/src/wrk.c
++++ b/src/wrk.c
+@@ -70,7 +70,9 @@ int main(int argc, char **argv) {
+     char *schema  = copy_url_part(url, &parts, UF_SCHEMA);
+     char *host    = copy_url_part(url, &parts, UF_HOST);
+     char *port    = copy_url_part(url, &parts, UF_PORT);
+-    char *service = port ? port : schema;
++    /* z/OS /etc/services may not define http/https; fall back to numeric
++       default ports so URLs without an explicit port still resolve. */
++    char *service = port ? port : (!strncmp("https", schema, 5) ? "443" : "80");
+ 
+     if (!strncmp("https", schema, 5)) {
+         if ((cfg.ctx = ssl_init()) == NULL) {
