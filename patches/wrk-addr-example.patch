@@ -1,0 +1,16 @@
+diff --git a/scripts/addr.lua b/scripts/addr.lua
+index 783c1e9..21a8f63 100644
+--- a/scripts/addr.lua
++++ b/scripts/addr.lua
+@@ -5,7 +5,10 @@ local addrs = nil
+ 
+ function setup(thread)
+    if not addrs then
+-      addrs = wrk.lookup(wrk.host, wrk.port or "http")
++      -- z/OS /etc/services may not define http/https, so use numeric
++      -- defaults based on the URL scheme when no explicit port is given.
++      local service = wrk.port or (wrk.scheme == "https" and "443" or "80")
++      addrs = wrk.lookup(wrk.host, service)
+       for i = #addrs, 1, -1 do
+          if not wrk.connect(addrs[i]) then
+             table.remove(addrs, i)

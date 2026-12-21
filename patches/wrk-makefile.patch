@@ -1,0 +1,13 @@
+diff --git a/Makefile b/Makefile
+index 395b98a..f9051de 100644
+--- a/Makefile
++++ b/Makefile
+@@ -64,7 +64,7 @@ $(ODIR)/bytecode.c: src/wrk.lua $(DEPS)
+ 	@$(SHELL) -c 'PATH="obj/bin:$(PATH)" luajit -b "$(CURDIR)/$<" "$(CURDIR)/$@"'
+ 
+ $(ODIR)/version.o:
+-	@echo 'const char *VERSION="$(VER)";' | $(CC) -xc -c -o $@ -
++	@echo 'const char *VERSION="$(VER)";' | $(CC) $(CFLAGS) -xc -c -o $@ -
+ 
+ $(ODIR)/%.o : %.c
+ 	@echo CC $<

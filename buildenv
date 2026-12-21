@@ -1,5 +1,5 @@
 # bump: wrk-version /WRK_VERSION="(.*)"/ https://github.com/wg/wrk|semver:*
-# WRK_VERSION="V.R.M"
+WRK_VERSION="4.2.0"
 
 ###
 ### Build control file for the wrk port
@@ -10,116 +10,111 @@
 ###
 export ZOPEN_PROJECT_NAME="wrk"
 export ZOPEN_BUILD_LINE="STABLE"
-export ZOPEN_STABLE_URL="https://github.com/wg/wrk"
-export ZOPEN_STABLE_DEPS="luajit make openssl[D[D[D[D[D[D[D[D[D[D[D[D[D"
-export ZOPEN_DEV_URL=""
-export ZOPEN_DEV_DEPS=" make"
+export ZOPEN_STABLE_URL="https://github.com/wg/wrk.git"
+export ZOPEN_STABLE_TAG="${WRK_VERSION}"
+export ZOPEN_STABLE_DEPS="luajit make openssl getopt"
 export ZOPEN_CATEGORIES="monitoring"
-export ZOPEN_RUNTIME_DEPS=""
+export ZOPEN_RUNTIME_DEPS="luajit"
+export ZOPEN_COMP="CLANG"
 # export ZOPEN_SYSTEM_PREREQ="zos25" # optional system pre-req (default=zos25)
 
 
 ###
 ### Build settings (Port type: BUILD, Build system: GNU Make)
 ###
-### Optional Settings for GNU Make build system (Autotools)
-#export ZOPEN_EXTRA_CONFIGURE_OPTS="--with-ssl" # Add any additional configure options here
-#export ZOPEN_EXTRA_CFLAGS="-mzos-target=zosv2r5" # Add any additional compiler options here
+### wrk ships its own Makefile: there is no configure script, no check
+### target and no install target. We therefore skip configure, use a small
+### smoke check, and provide our own make/install functions.
+###
+### Notes on the wrk build:
+###  - The Makefile hard-codes `LIBS := ...`, which overrides anything zopen
+###    passes via the environment, so LIBS is set on the make command line.
+###  - CFLAGS is *not* passed on the make command line (that would override
+###    the Makefile's own `CFLAGS += ...`); the preprocessor flags are folded
+###    into the exported CFLAGS instead.
+###  - The bundled LuaJIT/OpenSSL copies are not built; the zopen ports are
+###    used via WITH_LUAJIT/WITH_OPENSSL.
+###
+export ZOPEN_CONFIGURE="skip"
+export ZOPEN_MAKE="zopen_make"
+export ZOPEN_MAKE_MINIMAL="Y"
+export ZOPEN_CHECK="zopen_check"
+export ZOPEN_INSTALL="zopen_install"
 
 
 ###
 ### Required user-supplied functions
 ###
 
+zopen_make() {
+  # Fold preprocessor flags (feature test macros, zoslib overrides, ...)
+  # into the exported CFLAGS; the Makefile appends its own flags on top.
+  export CFLAGS="${CFLAGS} ${CPPFLAGS}"
+  make -j"${ZOPEN_NUM_JOBS}" \
+    WITH_LUAJIT="${LUAJIT_HOME}" \
+    WITH_OPENSSL="${OPENSSL_HOME}" \
+    VER="${WRK_VERSION}" \
+    LIBS="${LIBS} -lm" \
+    "$@"
+}
+
+zopen_check() {
+  # Basic smoke test: the binary must start and print its usage/version.
+  ./wrk -h 2>&1 | grep -q "Usage: wrk"
+}
+
 zopen_check_results() {
   dir="$1"
   pfx="$2"
   chk="$1/$2_check.log"
-  # Add logic to extract the test results here:
   echo "actualFailures:0"
   echo "totalTests:1"
   echo "expectedFailures:0"
   echo "expectedTotalTests:1"
 }
 
-zopen_get_version() {
-  echo "1.0.0" # Modify to echo the version of your tool/library
+zopen_install() {
+  # The wrk Makefile has no install target: install the binary ourselves.
+  mkdir -p "${ZOPEN_INSTALL_DIR}/bin"
+  cp -f ./wrk "${ZOPEN_INSTALL_DIR}/bin/wrk"
+
+  # wrk loads its Lua support module via `require "wrk"`, so it must be
+  # available at runtime (LUA_PATH is set by zopen_append_to_zoslib_env).
+  mkdir -p "${ZOPEN_INSTALL_DIR}/share/lua/5.1"
+  cp -f ./src/wrk.lua "${ZOPEN_INSTALL_DIR}/share/lua/5.1/wrk.lua"
+
+  # Ship the example scripts too.
+  mkdir -p "${ZOPEN_INSTALL_DIR}/share/wrk/scripts"
+  cp -f ./scripts/*.lua "${ZOPEN_INSTALL_DIR}/share/wrk/scripts/"
 }
 
+zopen_append_to_zoslib_env() {
+  # wrk loads its Lua support module via `require "wrk"`. Set LUA_PATH via
+  # the zoslib env hook so the installed wrk finds share/lua/5.1/wrk.lua
+  # without relying on the caller's shell environment. `prepend` keeps any
+  # user-supplied path.
+  #
+  # LuaJIT is only shipped as a shared library (libluajit-5.1.so), so its
+  # runtime lib directory also needs to be on LIBPATH; add it here as well
+  # instead of relying on a sourced environment.
+  cat <<ZZ
+LUA_PATH|prepend|PROJECT_ROOT/share/lua/5.1/?.lua;;
+LIBPATH|prepend|PROJECT_ROOT/../../luajit/luajit/lib
+ZZ
+}
 
-###
-### Custom Build Logic (if applicable)
-###
-# For libraries, this hook exports variables for other ports to use.
-#zopen_append_to_env() {
-#  cat <<END
-#if [ ! -z "\$ZOPEN_IN_ZOPEN_BUILD" ]; then
-#  export ZOPEN_EXTRA_CFLAGS="\${ZOPEN_EXTRA_CFLAGS} -I\${PWD}/include"
-#  export ZOPEN_EXTRA_CXXFLAGS="\${ZOPEN_EXTRA_CXXFLAGS} -I\${PWD}/include"
-#  export ZOPEN_EXTRA_LDFLAGS="\${ZOPEN_EXTRA_LDFLAGS} -L\${PWD}/lib"
-#  export ZOPEN_EXTRA_LIBS="\${ZOPEN_EXTRA_LIBS} -lwrk"
-#fi
-#END
-#}
+zopen_install_caveats() {
+  cat <<'ZZ'
+z/OS has no epoll/kqueue support, so wrk uses its select() event backend (shown as "[select]" by `wrk -v`). Keep connections-per-thread within the select()/FD_SETSIZE limit and expect lower scalability than epoll/kqueue at high concurrency.
+/etc/services may not define http/https on z/OS, so service-name lookups can fail; prefer URLs with an explicit or numeric port (e.g. http://host:80/) when using custom Lua scripts that call wrk.lookup().
+ZZ
+}
 
-###
-### Optional User-Supplied Hooks (uncomment to use)
-###
-
-#zopen_append_to_env() {
-#  ## This function runs as part of generation of the .env file. The output of the
-#  ## function is appended to .env.
-#}
-#
-#zopen_append_to_setup(){
-#  ## This function runs as part of generation of the setup.sh file. The output of
-#  ## the function is appended to setup.sh.
-#}
-#
-#zopen_append_to_validate_install(){
-#  ## This function runs as part of generation of the install_test.sh file. The
-#  ## output of the function is appended to install_test.sh script.
-#}
-#
-#zopen_install_caveats(){
-#  ## This function is run post install. All stdout messages are captured and
-#  ## added to the metadata.json as installation caveats.
-#}
-#
-#zopen_init(){
-#  ## This function runs after code is downloaded and patched but before the code
-#  ## is built.
-#}
-#
-#zopen_post_buildenv(){
-#  ## This function runs after the 'buildenv' is processed.
-#}
-#
-#zopen_pre_build(){
-#  ## This function runs before the 'make' step of the build is run.
-#}
-#
-#zopen_pre_check(){
-#  ## This function runs before the 'check' step of the build is run.
-#}
-#
-#zopen_pre_configure(){
-#  ## This function runs before the 'configure' step of the build is run.
-#}
-#
-#zopen_pre_install(){
-#  ## This function runs before the 'install' step of the build is run.
-#}
-#
-#zopen_post_install(){
-#  ## This function runs after the 'install' step of the build is run.
-#}
-#
-#zopen_pre_patch(){
-#  ## This function runs before the 'patch' step of the build is run.
-#}
-#
-#zopen_pre_terminate(){
-#  ## This function runs before 'zopen build' terminates.
-#}
-
+zopen_get_version() {
+  # Ask the compiled binary for its version instead of hard-coding it.
+  # (`wrk -v` prints "wrk <version> [<event api>] ..." and then exits non-zero,
+  #  so only take the first line/field and ignore the exit status.)
+  version=$(./wrk -v 2>/dev/null | \
+    sed -n '1s/^wrk \([^ ]*\) .*/\1/p')
+  echo "${version:-${WRK_VERSION}}"
+}
